@@ -7,9 +7,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from importlib.machinery import PathFinder
 from pathlib import Path
 from unittest.mock import patch
 
@@ -47,6 +51,52 @@ class FirmwarePinsTests(unittest.TestCase):
         bdf.write_bytes(b"fixture-bdf")
         (self.configs / "wifi-bdf.pins").write_text(pin_row(bdf.name, bdf.read_bytes()),
                                                     encoding="utf-8", newline="\n")
+
+    def test_scripts_load_by_filename_without_pythonpath(self) -> None:
+        # -I omits the script directory and ignores PYTHONPATH, as an external loader can.
+        loader = (
+            "import importlib.util, sys; "
+            "spec = importlib.util.spec_from_file_location('external_script', sys.argv[1]); "
+            "module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)"
+        )
+        for name in ("collect_logs.py", "ota_local_build.py", "prepare_runtime_inputs.py"):
+            with self.subTest(script=name):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c", loader, str(ROOT / "scripts" / name)],
+                    cwd=self.root, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_legacy_daemon_finds_app_bundled_pin_helper(self) -> None:
+        daemon_dir = self.root / "daemon"
+        app_ota_dir = self.root / "app/Contents/Resources/ota"
+        daemon_dir.mkdir()
+        app_ota_dir.mkdir(parents=True)
+        helper = app_ota_dir / "firmware_pins.py"
+        shutil.copyfile(ROOT / "scripts/firmware_pins.py", helper)
+        with patch.object(sys, "path", []):
+            ota_local_build._add_firmware_pins_search_path(daemon_dir, app_ota_dir)
+            spec = PathFinder.find_spec("firmware_pins")
+            self.assertIsNotNone(spec)
+            self.assertEqual(Path(spec.origin), helper)
+
+        # Once the daemon has both files locally, prefer the colocated helper.
+        daemon_helper = daemon_dir / helper.name
+        shutil.copyfile(helper, daemon_helper)
+        with patch.object(sys, "path", []):
+            ota_local_build._add_firmware_pins_search_path(daemon_dir, app_ota_dir)
+            spec = PathFinder.find_spec("firmware_pins")
+            self.assertIsNotNone(spec)
+            self.assertEqual(Path(spec.origin), daemon_helper)
+
+    def test_both_daemon_script_syncs_include_pin_helper(self) -> None:
+        source = (ROOT / "tools/tablet/OPDUpdater/OPDUpdaterSystem.swift").read_text(encoding="utf-8")
+        script_lists = re.findall(r"for scriptName in \[([^\]]+)\]", source)
+        self.assertEqual(len(script_lists), 2)
+        for scripts in script_lists:
+            self.assertIn('"ota_local_build.py"', scripts)
+            self.assertIn('"prepare_esp_upgrade.py"', scripts)
+            self.assertIn('"firmware_pins.py"', scripts)
 
     def test_ota_builder_accepts_either_approved_fingerprint(self) -> None:
         for data in (self.old, self.new):

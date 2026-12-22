@@ -35,6 +35,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from firmware_pins import describe_pins, fingerprint_file, matches_pin, read_pins
 
 REPO_DIR = Path(__file__).resolve().parents[1]

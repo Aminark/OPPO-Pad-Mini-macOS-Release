@@ -33,6 +33,20 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+def _add_firmware_pins_search_path(script_dir: Path, app_ota_dir: Path) -> None:
+    sys.path.insert(0, str(script_dir))
+    # A v2.0.0 daemon initially copies ota_local_build.py without the new helper.
+    # During that transition, load the copy already included in the upgraded app.
+    if not (script_dir / "firmware_pins.py").is_file() and (
+        app_ota_dir / "firmware_pins.py"
+    ).is_file():
+        sys.path.insert(1, str(app_ota_dir))
+
+
+_add_firmware_pins_search_path(
+    Path(__file__).resolve().parent,
+    Path("/Applications/OPDTouchControl.app/Contents/Resources/ota"),
+)
 from firmware_pins import fingerprint_file, matches_pin, read_pins
 
 DEFAULT_WORKSPACE = Path("/Library/Application Support/OPDUpdater/builder")

@@ -956,7 +956,9 @@ def gate_c_host_unit_test(
             lambda: _run_workspace_unittest(
                 "test_firmware_pins", firmware_test,
                 [ROOT / "scripts/firmware_pins.py", ROOT / "scripts/ota_local_build.py",
-                 ROOT / "scripts/collect_logs.py", GPU_FW_PINS, WIFI_BDF_PINS],
+                 ROOT / "scripts/collect_logs.py", ROOT / "scripts/prepare_runtime_inputs.py",
+                 ROOT / "tools/tablet/OPDUpdater/OPDUpdaterSystem.swift",
+                 GPU_FW_PINS, WIFI_BDF_PINS],
             )
         )
 

@@ -38,6 +38,7 @@ import uuid
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from firmware_pins import describe_pins, fingerprint_file, matches_pin, read_pins
 
 ROOT = Path(__file__).resolve().parent.parent
