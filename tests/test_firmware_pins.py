@@ -137,10 +137,17 @@ class FirmwarePinsTests(unittest.TestCase):
     def test_repository_keeps_both_zap_fingerprints_from_issue_40(self) -> None:
         pins = firmware_pins.read_pins(ROOT / "board/opd2515/configs/gpu-firmware.pins")
         self.assertEqual(set(pins), {"gen80900_gmu.bin", "gen80900_sqe.fw", "gen80900_zap.mbn"})
-        self.assertIn(("2d2219509c766ce6d0a060fa3103005032351d61eba7de9adfd949233f112f0b", 12088),
-                      pins[self.zap.name])
-        self.assertIn(("faf5692a085d6e41a93d86273b14fbc7146af45b1d8a0299e3115edb8c05ed95", 12088),
-                      pins[self.zap.name])
+        # Independent fingerprints and sizes from issue #40 (.310 and .500).
+        fingerprints = (
+            ("16.0.8.310(CN01)", "2d2219509c766ce6d0a060fa3103005032351d61eba7de9adfd949233f112f0b"),
+            ("16.0.10.500(CN01)", "faf5692a085d6e41a93d86273b14fbc7146af45b1d8a0299e3115edb8c05ed95"),
+        )
+        for version, digest in fingerprints:
+            with self.subTest(coloros=version):
+                self.assertIn((digest, 12088), pins[self.zap.name])
+                self.assertTrue(firmware_pins.matches_pin(pins[self.zap.name], digest, 12088))
+                self.assertFalse(firmware_pins.matches_pin(pins[self.zap.name], digest, 12087))
+                self.assertFalse(firmware_pins.matches_pin(pins[self.zap.name], digest, 12089))
 
     def test_diagnostics_use_real_pin_column_order_and_input_directories(self) -> None:
         self.zap.write_bytes(self.old)
