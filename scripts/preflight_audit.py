@@ -55,6 +55,7 @@ ORIENT_HOST_TEST_CPP = ROOT / "tests/orient_host_test.cpp"
 AWDL_HOST_TEST_CPP = ROOT / "tests/awdl_host_test.cpp"
 UFS_QUEUE_HOST_TEST_CPP = ROOT / "tests/ufs_queue_host_test.cpp"
 KEYSTORE_STATE_HOST_TEST_CPP = ROOT / "tests/keystore_state_host_test.cpp"
+KEYSTORE_CONFIG_HOST_TEST_CPP = ROOT / "tests/keystore_config_host_test.cpp"
 AUX_HOST_TEST_CPP = ROOT / "tests/aux_host_test.cpp"
 DISPLAY_HOST_TEST_CPP = ROOT / "tests/display_host_test.cpp"
 FASTCHG_HOST_TEST_CPP = ROOT / "tests/fastchg_host_test.cpp"
@@ -65,10 +66,12 @@ USB_HOST_TEST_CPP = ROOT / "tests/usb_host_test.cpp"
 DP_HOST_TEST_CPP = ROOT / "tests/dp_host_test.cpp"
 LPM_HOST_TEST_CPP = ROOT / "tests/lpm_host_test.cpp"
 BOOT_GUARD_HOST_TEST_CPP = ROOT / "tests/boot_guard_host_test.cpp"
+ROOT_POLICIES_HOST_TEST_CPP = ROOT / "tests/root_policies_host_test.cpp"
 FLASH_HOST_TEST_CPP = ROOT / "tests/flash_host_test.cpp"
 CAMERA_HOST_TEST_CPP = ROOT / "tests/camera_host_test.cpp"
 CAMERA_ISP_HOST_TEST_CPP = ROOT / "tests/camera_isp_host_test.cpp"
 AGX_BO_HOLD_HOST_TEST_CPP = ROOT / "tests/agx_bo_hold_host_test.cpp"
+FW_SLOT_HOST_TEST_CPP = ROOT / "tests/fw_slot_host_test.cpp"
 IRIS_SESSION_HOST_TEST_C = ROOT / "tests/iris_session_host_test.c"
 UNLOCK_DIR = ROOT / "tools/tablet/OPDUnlock"
 BUILD_DIR = ROOT / "work/UniXNU/out/opd2515/macos-27.3-26C5035r/opd2515_macos/tree/build"
@@ -77,9 +80,34 @@ GATE_C_CACHE_DIR = ROOT / "board/opd2515/.cache/gate_c"
 GATE_C_CACHE_VERSION = "v1"
 
 
+def _main_checkout_root() -> Path | None:
+    """Resolve the main repository checkout root when invoked from a linked worktree."""
+    try:
+        raw = subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+    except Exception:
+        return None
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.is_absolute():
+        p = (ROOT / p).resolve()
+    else:
+        p = p.resolve()
+    return p.parent if p.is_dir() else None
+
+
 def find_capture_root() -> Path | None:
-    """Locate private capture/ directory (release root first, then workspace parent)."""
-    for cand in (ROOT / "capture", WORKSPACE_ROOT / "capture"):
+    """Locate private capture/ directory (release root, workspace parent, or main checkout)."""
+    cands = [ROOT / "capture", WORKSPACE_ROOT / "capture"]
+    main_root = _main_checkout_root()
+    if main_root is not None and main_root != ROOT:
+        cands.append(main_root / "capture")
+    for cand in cands:
         if cand.is_dir():
             return cand
     return None
@@ -140,6 +168,7 @@ def _host_cc(cxx: bool = False) -> str:
 def gate_a_binary_audit():
     print("[Gate A] Binary object audit (stack frames / chkstk / weak / all-driver Gunyah ISV=1)...")
     objs = sorted(BUILD_DIR.glob("opd2515-drivers/*.o"))
+    objs.append(BUILD_DIR / "native-legacy-display/KeyStoreProbe.o")
     objs += sorted(BUILD_DIR.glob("opd2515-drivers/ethernet/*.late.o"))
     objs += sorted(BUILD_DIR.glob("opd2515-drivers/ufs-storage/*.late.o"))
     objs += sorted(BUILD_DIR.glob("opd2515-drivers/ufs-storage/verified_root.o"))
@@ -157,7 +186,10 @@ def gate_a_binary_audit():
         llvm_objdump=_find_llvm_tool("llvm-objdump"),
     )
 
-    for req_obj in ("Opd2515Wifi.o", "Opd2515WifiNet.o", "Opd2515Ethernet.late.o", "Opd2515UsbNet.late.o", "Opd2515Bluetooth.o", "Opd2515ThermalPower.o"):
+    for req_obj in (
+        "Opd2515Wifi.o", "Opd2515WifiNet.o", "Opd2515Ethernet.late.o", "Opd2515UsbNet.late.o",
+        "Opd2515Bluetooth.o", "Opd2515ThermalPower.o", "NativeKeyStoreEvents.late.o", "KeyStoreProbe.o",
+    ):
         if req_obj not in max_by_name:
             errs.append(f"Gate A: required built object missing: {req_obj}")
 
@@ -167,7 +199,8 @@ def gate_a_binary_audit():
             f"Wifi={max_by_name['Opd2515Wifi.o']}B, "
             f"WifiNet={max_by_name['Opd2515WifiNet.o']}B, Eth={max_by_name['Opd2515Ethernet.late.o']}B, "
             f"UsbNet={max_by_name['Opd2515UsbNet.late.o']}B, BT={max_by_name['Opd2515Bluetooth.o']}B, "
-            f"Power={max_by_name['Opd2515ThermalPower.o']}B "
+            f"Power={max_by_name['Opd2515ThermalPower.o']}B, "
+            f"AKS={max_by_name['NativeKeyStoreEvents.late.o']}B, KeyStoreProbe={max_by_name['KeyStoreProbe.o']}B "
             f"(all <= 512B, 0 weak, 0 new chkstk)"
         )
     return errs
@@ -571,6 +604,7 @@ def gate_c_host_unit_test(
         ("awdl_host_test", AWDL_HOST_TEST_CPP),
         ("ufs_queue_host_test", UFS_QUEUE_HOST_TEST_CPP),
         ("keystore_state_host_test", KEYSTORE_STATE_HOST_TEST_CPP),
+        ("keystore_config_host_test", KEYSTORE_CONFIG_HOST_TEST_CPP),
         ("aux_host_test", AUX_HOST_TEST_CPP),
         ("display_host_test", DISPLAY_HOST_TEST_CPP),
         ("fastchg_host_test", FASTCHG_HOST_TEST_CPP),
@@ -581,20 +615,22 @@ def gate_c_host_unit_test(
         ("dp_host_test", DP_HOST_TEST_CPP),
         ("lpm_host_test", LPM_HOST_TEST_CPP),
         ("boot_guard_host_test", BOOT_GUARD_HOST_TEST_CPP),
+        ("root_policies_host_test", ROOT_POLICIES_HOST_TEST_CPP),
         ("flash_host_test", FLASH_HOST_TEST_CPP),
         ("camera_host_test", CAMERA_HOST_TEST_CPP),
         ("camera_isp_host_test", CAMERA_ISP_HOST_TEST_CPP),
         ("agx_bo_hold_host_test", AGX_BO_HOLD_HOST_TEST_CPP),
+        ("fw_slot_host_test", FW_SLOT_HOST_TEST_CPP),
     ]
 
     # Each task returns (label, status, line_or_err, cached)
     # status in {"PASS", "SKIP", "FAIL"}
-    def _run_cpp(label: str, src_path: Path):
+    def _run_cpp(label: str, src_path: Path, extra_flags: tuple[str, ...] = ()):
         if not src_path.is_file():
             return label, "FAIL", f"Gate C: missing real-source host test {src_path}", False
         deps = _collect_local_includes([src_path], [PKG_DIR, UNLOCK_DIR, ROOT / "tools/tablet/OPDCamera"])
         cxx = _host_cc(cxx=True)
-        flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2", "-fsanitize=address,undefined"]
+        flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2", "-fsanitize=address,undefined", *extra_flags]
         key = _compute_cache_key(label, deps, [cxx, *flags])
         if use_cache:
             cached = _read_gate_c_cache(label, key)
@@ -775,6 +811,8 @@ def gate_c_host_unit_test(
     if run_portable:
         for label, src_path in cpp_suites:
             jobs.append(lambda l=label, p=src_path: _run_cpp(l, p))
+            if src_path in (KEYSTORE_STATE_HOST_TEST_CPP, KEYSTORE_CONFIG_HOST_TEST_CPP):
+                jobs.append(lambda l=label, p=src_path: _run_cpp(l + "_non_macos", p, ("-DXNU_TARGET_OS_OSX=0",)))
         if IRIS_SESSION_HOST_TEST_C.is_file():
             jobs.append(_run_iris)
 
@@ -854,7 +892,7 @@ def gate_c_host_unit_test(
             lambda: _run_workspace_unittest(
                 "test_ota_local_build",
                 ota_local_test,
-                [ROOT / "scripts/ota_local_build.py", ROOT / "scripts/firmware_pins.py"],
+                [ROOT / "scripts/ota_local_build.py", ROOT / "scripts/firmware_pins.py", ROOT / "scripts/prepare_runtime_inputs.py"],
             )
         )
 
@@ -865,6 +903,7 @@ def gate_c_host_unit_test(
             ROOT / "scripts/ota_local_build.py",
             ROOT / "scripts/firmware_pins.py",
             ROOT / "scripts/prepare_esp_upgrade.py",
+            ROOT / "scripts/prepare_runtime_inputs.py",
             ROOT / "tools/tablet/OPDUpdater/OPDUpdaterCore.swift",
             ROOT / "tools/tablet/OPDUpdater/OPDUpdaterSystem.swift",
             ROOT / "tools/tablet/OPDUpdater/main.swift",
@@ -984,7 +1023,7 @@ def gate_c_host_unit_test(
                 [ROOT / "scripts/firmware_pins.py", ROOT / "scripts/ota_local_build.py",
                  ROOT / "scripts/collect_logs.py", ROOT / "scripts/prepare_runtime_inputs.py",
                  ROOT / "tools/tablet/OPDUpdater/OPDUpdaterSystem.swift",
-                 GPU_FW_PINS, WIFI_BDF_PINS],
+                 GPU_FW_PINS, WIFI_BDF_PINS, VIDEO_FW_PINS],
             )
         )
 
@@ -1036,6 +1075,22 @@ def gate_c_host_unit_test(
             )
         )
 
+    wt_test = ROOT / "tests/test_worktree_support.py"
+    if run_portable and wt_test.is_file():
+        jobs.append(
+            lambda: _run_workspace_unittest(
+                "test_worktree_support",
+                wt_test,
+                [
+                    ROOT / "scripts/setup_worktree.sh",
+                    ROOT / "scripts/build_and_audit.sh",
+                    ROOT / "scripts/dev_cycle.sh",
+                    ROOT / "scripts/boot_and_probe.sh",
+                    ROOT / "board/opd2515/scripts/build-opd2515-drivers.py",
+                ],
+            )
+        )
+
     pad_ui_test = ROOT / "tests/test_pad_ui.py"
     if run_portable and pad_ui_test.is_file():
         jobs.append(
@@ -1061,6 +1116,18 @@ def gate_c_host_unit_test(
                     ROOT / "scripts/daily_workload_lib.py",
                     ROOT / "scripts/daily_workload_report.py",
                     *sorted((ROOT / "scripts/scenarios").glob("*.json")),
+                ],
+            )
+        )
+
+    tg_test = ROOT / "tests/test_notify_telegram_release.py"
+    if run_portable and tg_test.is_file():
+        jobs.append(
+            lambda: _run_workspace_unittest(
+                "test_notify_telegram_release",
+                tg_test,
+                [
+                    ROOT / "scripts/notify_telegram_release.py",
                 ],
             )
         )

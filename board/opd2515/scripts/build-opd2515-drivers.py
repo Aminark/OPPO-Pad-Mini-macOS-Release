@@ -238,7 +238,9 @@ def compile_record(record, src, dst, extra=(), werror=True):
     dep_path = Path(str(dst) + '.d')
     sig_path = Path(str(dst) + '.cmd.sha')
     cwd = Path(record['directory'])
-    sig = hashlib.sha256('\0'.join(str(x) for x in cmd).encode()).hexdigest()
+    # Include the resolved KITS target so switching UNIXNU_DEVICE between main
+    # and a linked Git worktree never reuses stale objects from another tree.
+    sig = hashlib.sha256('\0'.join([str(KITS.resolve()), *(str(x) for x in cmd)]).encode()).hexdigest()
     if _object_is_fresh(dst, dep_path, sig_path, sig, cwd):
         with _COMPILE_LOCK:
             _COMPILE_STATS['cached'] += 1
@@ -1980,9 +1982,19 @@ state_check = '(int32_t)args->scalarInput[0] < -3'
 state_cases = keyevents_text.partition('case kSelExtendedDeviceState:')[2].partition('case kSelWrapKey:')[0]
 require(state_cases.count(state_check) == 1 and keyevents_text.count(state_check) == 1,
         'AppleKeyStoreState query changed: recheck the OPD2515 system keychain backport')
+state_labels = '        case kSelDeviceState:\n        case kSelExtendedDeviceState: {'
+require(keyevents_text.count(state_labels) == 1 and keyevents_text.count('case kSelDeviceState:') == 1
+        and keyevents_text.count('case kSelExtendedDeviceState:') == 1 and 'case 31:' not in keyevents_text,
+        'AppleKeyStoreState dispatch changed: recheck the OPD2515 selector 31 backport')
+config_case = """        case 31: // aks_get_configuration
+            rc = opd2515_aks::getConfiguration(*args, {
+                kIOReturnBadArgument, kAksUnsupported, kIOReturnNoSpace, kIOReturnVMError});
+            break;
+"""
 keyevents_src = BOARD_OUT / 'NativeKeyStoreEvents.cpp'
-write_if_changed(keyevents_src, '#include "Opd2515KeyStoreState.h"\n' + keyevents_text.replace(
-    state_check, 'opd2515_aks::isPerUserStateHandle(args->scalarInput[0])'))
+keyevents_text = keyevents_text.replace(state_check, 'opd2515_aks::isPerUserStateHandle(args->scalarInput[0])')
+keyevents_text = keyevents_text.replace(state_labels, config_case + state_labels)
+write_if_changed(keyevents_src, '#include "Opd2515KeyStoreState.h"\n#include "Opd2515KeyStoreConfig.h"\n' + keyevents_text)
 compile_cpp(keyevents_src, BOARD_OUT / 'NativeKeyStoreEvents.o', ('-I', str(KITS)))
 keyevents_late = BOARD_OUT / 'NativeKeyStoreEvents.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
@@ -2986,7 +2998,9 @@ sources = [
     ROOT / 'drivers/GopFramebuffer/NativeSnapshotPin.h',
     ROOT / 'drivers/GopFramebuffer/NativeTimedPresent.h',
     keyevents_original,
+    keyevents_src,
     KITS / 'Opd2515KeyStoreState.h',
+    KITS / 'Opd2515KeyStoreConfig.h',
     ROOT / 'drivers/SoftwareAES/NativeAES.cpp',
     ROOT / 'drivers/SoftwareAES/OriginalAESABI.h',
     ram_block_src,
@@ -3005,6 +3019,7 @@ sources = [
     hw_survey_src,
     buttons_src,
     *qcom_srcs,
+    KITS / 'Opd2515FwSlot.h',
     fw_src,
     rproc_src,
     stage6_src,
